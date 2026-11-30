@@ -70,9 +70,12 @@ class PayloadTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_page_shows_the_sector_list(self):
-        source = inspect.getsource(links.get_open_price_list)
+        # La pagina e il PDF leggono gli stessi dati da _open_price_list_page.
+        source = inspect.getsource(links._open_price_list_page)
         self.assertIn("sector_products(db, link.fornitore_id", source)
         self.assertIn('"da_quotare": quotes', source)
+        for endpoint in (links.get_open_price_list, links.get_open_price_list_pdf):
+            self.assertIn("_open_price_list_page(db, link, supplier_name)", inspect.getsource(endpoint))
 
     def test_quote_becomes_a_linked_proposal_and_clears_absent(self):
         source = inspect.getsource(links._save_sector_answers)
