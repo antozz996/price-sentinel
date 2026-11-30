@@ -17,8 +17,11 @@ from datetime import datetime
 import httpx
 import psycopg2
 
+from decimal import Decimal
+
 from app.main import app
 from app.services.auth import create_access_token
+from app.services.open_price_list_pdf import money, pending_text
 
 DSN = os.environ["TEST_DATABASE_DSN"]
 TODAY = datetime.now(ZoneInfo("Europe/Rome")).date()
@@ -156,6 +159,27 @@ async def run() -> None:
 
         confirmed = await c.post(f"{base}/confirm-unchanged")
         check("confirm unchanged works", confirmed.status_code == 200)
+
+        # Il fornitore scarica il suo listino in PDF dallo stesso link.
+        accessed = sql("select ultimo_accesso_at from supplier_price_links where attivo")[0][0]
+        pdf = await c.get(f"{base}/pdf")
+        check("the supplier downloads its own price list as a PDF",
+              pdf.status_code == 200 and pdf.headers["content-type"] == "application/pdf" and pdf.content.startswith(b"%PDF"))
+        check("the PDF is named after the supplier and today's date",
+              f'filename="Open list CI supplier - {TODAY:%d-%m-%Y}.pdf"' in pdf.headers["content-disposition"])
+        check("downloading the PDF is not counted as opening the page",
+              sql("select ultimo_accesso_at from supplier_price_links where attivo")[0][0] == accessed)
+        check("a wrong link gives no PDF",
+              (await c.get("/api/v1/supplier-price-links/public/not-a-real-token/pdf")).status_code == 404)
+        check("the PDF texts: price under one euro, pending increase, pending unit change",
+              money(Decimal("0.045")) == "€ 0,045" and money(Decimal("0.6")) == "€ 0,60" and money(Decimal("1234.5")) == "€ 1.234,50"
+              and pending_text({"tipo": "aumento", "prezzo": "2.5", "decorrenza": "2026-12-15", "sospesa": True})
+              == "€ 2,50 dal 15/12/2026 (in verifica)"
+              and pending_text({"tipo": "non_trattato", "prezzo": None, "decorrenza": "2026-12-01", "sospesa": False})
+              == "non più trattato dal 01/12/2026"
+              and pending_text(None, {"unita_vendita": "CT", "contenuto_quantita": "6", "contenuto_unita": "PZ", "prezzo": "12"})
+              == "cambio unità in verifica: € 12,00 a cartone da 6 pezzi"
+              and pending_text(None) is None)
 
         # Modulo prezzi sulla riga attuale.
         form = await c.post("/api/v1/supplier-price-forms/", headers=admin, json={
