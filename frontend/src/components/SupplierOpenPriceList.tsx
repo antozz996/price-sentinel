@@ -13,6 +13,8 @@ type Item = {
   unita_in_attesa?: { unita_vendita: string; contenuto_quantita?: string | null; contenuto_unita?: string | null; prezzo: string } | null;
   marca?: string | null; formato: string; prezzo: string; importante: boolean; ordine?: number;
   siete_i_piu_convenienti: boolean | null; in_attesa: Pending | null;
+  // Prezzo più basso ricevuto dagli altri fornitori (mai il nome): solo se l'ufficio l'ha scelto per questo fornitore.
+  miglior_prezzo?: { prezzo: string; unita: string } | null;
 };
 type Proposed = { id: number; nome: string; unita_vendita: string; contenuto_quantita?: string | null; contenuto_unita?: string | null; prezzo: string };
 // Prodotto della lista del settore che il fornitore non ha ancora nel nostro listino.
@@ -21,7 +23,7 @@ type Quote = {
   non_presente: boolean; in_attesa: { nome: string; unita_vendita: string; contenuto_quantita?: string | null; contenuto_unita?: string | null; prezzo: string } | null;
 };
 type Data = {
-  fornitore: string; settori?: string[]; mostra_convenienza?: boolean; oggi: string; prossima_data_fissa: string; ultima_conferma: string | null;
+  fornitore: string; settori?: string[]; mostra_convenienza?: boolean; mostra_miglior_prezzo?: boolean; oggi: string; prossima_data_fissa: string; ultima_conferma: string | null;
   importanti: number; items: Item[]; prodotti_proposti?: Proposed[]; da_quotare?: Quote[];
 };
 // assente: spuntato «non lo abbiamo»; presente: tolto il segno messo in passato.
@@ -60,6 +62,9 @@ const CON_CONTENUTO = ['CT', 'CASSA'];
 // Sotto 1 € fino a 4 decimali: un fornitore che ricopia «0,05» al posto di 0,045 farebbe un aumento dell'11%.
 const euro = (value: string | number) => `€ ${Number(value).toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: Math.abs(Number(value)) < 1 ? 4 : 2 })}`;
 const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' });
+// Unità di confronto del prezzo più basso (le stesse del modulo prezzi).
+const UNITA_CONFRONTO: Record<string, string> = { kg: 'al kg', liter: 'al litro', piece: 'al pezzo', box: 'a confezione', bottle: 'a bottiglia' };
+const lowestPrice = (best: { prezzo: string; unita: string }) => `${euro(best.prezzo)} ${UNITA_CONFRONTO[best.unita] || `/ ${best.unita}`}`;
 // Ultimo giorno del prezzo attuale: il giorno prima della prossima data fissa (calcolata dal server a ogni apertura).
 const dayBefore = (iso: string) => {
   const d = new Date(`${iso}T12:00:00`);
@@ -432,7 +437,9 @@ export default function SupplierOpenPriceList({ token }: { token: string }) {
         <li>Ogni prezzo si riferisce all'unità indicata accanto (kg, pezzo, cartone…).</li>
         <li>Ribassi oltre il 40% e aumenti oltre il 30% vengono controllati dal nostro ufficio acquisti prima di entrare in listino.</li>
         <li>Avete sbagliato un prezzo già inviato? Rientrate dal link e correggetelo: vale l'ultimo inviato.</li>
-        {data.mostra_convenienza && <li>Accanto ad alcuni prodotti vedete se oggi siete il fornitore più conveniente; i prezzi degli altri non vengono mai mostrati.</li>}
+        {data.mostra_miglior_prezzo
+          ? <li>Accanto ad alcuni prodotti vedete il prezzo più basso che abbiamo ricevuto da un altro fornitore, senza il suo nome, oppure che oggi siete i più convenienti.</li>
+          : data.mostra_convenienza && <li>Accanto ad alcuni prodotti vedete se oggi siete il fornitore più conveniente; i prezzi degli altri non vengono mai mostrati.</li>}
         <li>Il nome in grassetto è il nostro e lo scegliamo noi. Voi potete correggere il vostro nome del prodotto: lo controlla il nostro ufficio acquisti.</li>
       </ul>
     </details>
@@ -511,9 +518,13 @@ export default function SupplierOpenPriceList({ token }: { token: string }) {
                   </small>}
                 </div>;
               })()}
-              {item.siete_i_piu_convenienti !== null && <div><small style={{ color: item.siete_i_piu_convenienti ? 'var(--ok, green)' : 'var(--warn-text, #b45309)' }}>
-                {item.siete_i_piu_convenienti ? 'Siete i più convenienti' : 'Non siete i più convenienti'}
-              </small></div>}
+              {item.miglior_prezzo
+                ? <div><small style={{ color: 'var(--warn-text, #b45309)' }}>
+                  Prezzo più basso che abbiamo ricevuto: <strong>{lowestPrice(item.miglior_prezzo)}</strong>
+                </small></div>
+                : item.siete_i_piu_convenienti !== null && <div><small style={{ color: item.siete_i_piu_convenienti ? 'var(--ok, green)' : 'var(--warn-text, #b45309)' }}>
+                  {item.siete_i_piu_convenienti ? 'Siete i più convenienti' : 'Non siete i più convenienti'}
+                </small></div>}
               {item.in_attesa && <div><small>
                 {item.in_attesa.tipo === 'non_trattato'
                   ? `Già segnalato come non più trattato dal ${day(item.in_attesa.decorrenza)}`

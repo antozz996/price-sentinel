@@ -40,6 +40,7 @@ def sql(query: str, *params):
 def seed() -> None:
     # Colonna aggiunta dall'avvio dell'app (main.py); lo schema copiato può non averla ancora.
     sql("alter table supplier_price_links add column if not exists mostra_convenienza boolean not null default false")
+    sql("alter table supplier_price_links add column if not exists mostra_miglior_prezzo boolean not null default false")
     sql("""
         insert into location(id,nome_struttura,piva_riferimento,tipologia,tenant_id)
         values (1,'Open list CI venue','00000000001','ristorante',1);
@@ -47,7 +48,8 @@ def seed() -> None:
                            settore_abilitato,refresh_token_version)
         values (1,'open-list-admin@test.local','x','admin','admin',null,1,true,'all',1);
         insert into fornitori(id,partita_iva,nome_azienda,attivo_whitelist)
-        values (1,'10000000001','Open list CI supplier',true);
+        values (1,'10000000001','Open list CI supplier',true),
+               (2,'10000000002','Open list CI cheaper supplier',true);
         insert into products(id,sku_interno,canonical_name,normalized_name,category,comparison_unit,
                              is_commodity,is_active,unit_count,created_at,updated_at)
         values (1,'OPL-1','Prodotto sintetico','prodotto sintetico','Beverage','Pz',false,true,1,now(),now());
@@ -57,14 +59,16 @@ def seed() -> None:
         insert into supplier_category_capabilities
             (supplier_id, category, enabled, reason, created_by, updated_by, created_at, updated_at)
         values (1, 'Beverage', true, 'Synthetic CI', 1, 1, now(), now());
-        select setval(pg_get_serial_sequence('fornitori','id'), 1);
+        select setval(pg_get_serial_sequence('fornitori','id'), 2);
         select setval(pg_get_serial_sequence('products','id'), 1);
         select setval(pg_get_serial_sequence('supplier_product_aliases','id'), 1);
     """)
     sql("""insert into listino_master(id,fornitore_id,sku_interno,descrizione,prezzo_pattuito,unita_misura,
                data_inizio_validita,supplier_product_alias_id,origine)
-           values (1,1,'OPL-1','Prodotto sintetico',10,'Pz',%s,1,'manuale');
-           select setval(pg_get_serial_sequence('listino_master','id'), 1);""", TODAY - timedelta(days=30))
+           values (1,1,'OPL-1','Prodotto sintetico',10,'Pz',%s,1,'manuale'),
+                  (2,2,'OPL-1','Prodotto sintetico',6,'Pz',%s,null,'manuale');
+           select setval(pg_get_serial_sequence('listino_master','id'), 2);""",
+        TODAY - timedelta(days=30), TODAY - timedelta(days=30))
 
 
 def active_rows():
@@ -92,7 +96,41 @@ async def run() -> None:
         check("renewing the link keeps the choice", renewed.json()["link"]["mostra_convenienza"] is True)
         token = renewed.json()["link"]["path"].rsplit("/", 1)[1]
         base = f"/api/v1/supplier-price-links/public/{token}"
-        check("the supplier page reports the choice", (await c.get(base)).json()["mostra_convenienza"] is True)
+        page = (await c.get(base)).json()
+        check("the supplier page reports the choice", page["mostra_convenienza"] is True)
+        check("told it is not the cheapest, but never the other supplier's price",
+              page["mostra_miglior_prezzo"] is False
+              and [(i["siete_i_piu_convenienti"], i["miglior_prezzo"]) for i in page["items"]] == [(False, None)])
+
+        # Seconda scelta dell'ufficio: mostrare anche il prezzo più basso ricevuto dagli altri.
+        best_url = "/api/v1/supplier-price-links/supplier/1/miglior-prezzo"
+        shown = await c.post(best_url, headers=admin, json={"mostra": True})
+        check("the office can show this supplier the lowest price received",
+              shown.status_code == 200 and shown.json()["link"]["mostra_miglior_prezzo"] is True)
+        page = (await c.get(base)).json()
+        lowest = page["items"][0]["miglior_prezzo"]
+        check("the supplier sees the lowest price of the others, with its unit and no supplier name",
+              page["mostra_miglior_prezzo"] is True and lowest is not None and float(lowest["prezzo"]) == 6.0
+              and bool(lowest["unita"]) and set(lowest) == {"prezzo", "unita"}
+              and "cheaper supplier" not in str(page))
+        await c.post("/api/v1/supplier-price-links/supplier/1/convenienza", headers=admin, json={"mostra": False})
+        page = (await c.get(base)).json()
+        check("the lowest price alone still says whether the supplier is the cheapest",
+              [(i["siete_i_piu_convenienti"], i["miglior_prezzo"] is not None) for i in page["items"]] == [(False, True)])
+        sql("update listino_master set prezzo_pattuito = 20 where id = 2")
+        page = (await c.get(base)).json()
+        check("when the supplier is already the cheapest no price is shown",
+              [(i["siete_i_piu_convenienti"], i["miglior_prezzo"]) for i in page["items"]] == [(True, None)])
+        sql("update listino_master set prezzo_pattuito = 6 where id = 2")
+        renewed = await c.post("/api/v1/supplier-price-links/supplier/1", headers=admin)
+        check("renewing the link keeps the lowest-price choice too", renewed.json()["link"]["mostra_miglior_prezzo"] is True)
+        token = renewed.json()["link"]["path"].rsplit("/", 1)[1]
+        base = f"/api/v1/supplier-price-links/public/{token}"
+        hidden = await c.post(best_url, headers=admin, json={"mostra": False})
+        page = (await c.get(base)).json()
+        check("the office can hide it again",
+              hidden.json()["link"]["mostra_miglior_prezzo"] is False
+              and [(i["siete_i_piu_convenienti"], i["miglior_prezzo"]) for i in page["items"]] == [(None, None)])
 
         first = await c.post(f"{base}/submit", json={"modifiche": [{"listino_id": 1, "prezzo": "9"}]})
         check("a decrease is accepted", first.status_code == 200 and first.json()["riepilogo"]["ribassi"] == 1)
