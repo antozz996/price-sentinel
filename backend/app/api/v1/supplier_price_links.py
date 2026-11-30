@@ -157,6 +157,7 @@ async def get_open_price_list(token: str, db: AsyncSession = Depends(get_db)):
     in_use = await skus_in_use(db, set(sector) - skus, today)
     sector = {sku: p for sku, p in sector.items() if sku in skus or sku in in_use or spend.get(sku, 0) > 0}
     best = await _best_prices(db, link.fornitore_id, skus)
+    show_cheapest = link.mostra_convenienza or link.mostra_miglior_prezzo
     pending = await _pending_changes(db, link.fornitore_id)
     proposals = await _pending_proposals(db, link.fornitore_id)
     pending_names = {p.listino_id_origine: p.nome_fornitore for p in proposals if p.tipo == PROPOSTA_NOME}
@@ -208,9 +209,14 @@ async def get_open_price_list(token: str, db: AsyncSession = Depends(get_db)):
             "formato": _format_label(quantity, unit or (row.unita_misura or "").upper() or None),
             "prezzo": _money(row.prezzo_pattuito),
             "importante": row.sku_interno in top_skus,
-            # Solo "siete / non siete i più convenienti": mai il prezzo degli altri.
+            # "Siete / non siete i più convenienti": con una delle due scelte dell'ufficio.
             "siete_i_piu_convenienti": (best[row.sku_interno][2]
-                                        if link.mostra_convenienza and row.sku_interno in best else None),
+                                        if show_cheapest and row.sku_interno in best else None),
+            # Il prezzo più basso degli altri (mai il nome): solo se l'ufficio l'ha scelto per questo
+            # fornitore e solo dove non è già il più conveniente.
+            "miglior_prezzo": ({"prezzo": _money(best[row.sku_interno][0]), "unita": best[row.sku_interno][1]}
+                               if link.mostra_miglior_prezzo and row.sku_interno in best
+                               and not best[row.sku_interno][2] else None),
             "in_attesa": {
                 "tipo": change.tipo, "prezzo": _money(change.prezzo_nuovo),
                 "decorrenza": change.decorrenza.isoformat(),
@@ -229,6 +235,7 @@ async def get_open_price_list(token: str, db: AsyncSession = Depends(get_db)):
         "fornitore": supplier_name,
         "settori": settori,
         "mostra_convenienza": link.mostra_convenienza,
+        "mostra_miglior_prezzo": link.mostra_miglior_prezzo,
         "oggi": today.isoformat(),
         "prossima_data_fissa": next_fixed_date(today).isoformat(),
         "ultima_conferma": link.ultima_conferma_at.isoformat() if link.ultima_conferma_at else None,
@@ -627,6 +634,7 @@ def _link_view(link: SupplierPriceLink | None) -> dict | None:
         "ultimo_accesso_at": link.ultimo_accesso_at.isoformat() if link.ultimo_accesso_at else None,
         "ultima_conferma_at": link.ultima_conferma_at.isoformat() if link.ultima_conferma_at else None,
         "mostra_convenienza": link.mostra_convenienza,
+        "mostra_miglior_prezzo": link.mostra_miglior_prezzo,
     }
 
 
@@ -663,8 +671,9 @@ async def create_supplier_link(fornitore_id: int, admin: Utente = Depends(requir
     token = secrets.token_urlsafe(32)
     link = SupplierPriceLink(fornitore_id=fornitore_id, token_hash=_hash(token), token_encrypted=_encrypt_token(token),
                              attivo=True, created_by_id=admin.id, created_at=now,
-                             # Rinnovare il link non cambia la scelta fatta per il fornitore.
-                             mostra_convenienza=bool(old and old.mostra_convenienza))
+                             # Rinnovare il link non cambia le scelte fatte per il fornitore.
+                             mostra_convenienza=bool(old and old.mostra_convenienza),
+                             mostra_miglior_prezzo=bool(old and old.mostra_miglior_prezzo))
     db.add(link)
     await db.commit()
     return {"link": _link_view(link)}
@@ -877,6 +886,19 @@ async def set_supplier_convenience(fornitore_id: int, payload: ConvenienceChoice
     if link is None:
         raise HTTPException(status_code=404, detail="Nessun link attivo")
     link.mostra_convenienza = payload.mostra
+    await db.commit()
+    return {"link": _link_view(link)}
+
+
+@router.post("/supplier/{fornitore_id}/miglior-prezzo",
+             summary="Mostra o nasconde al fornitore il prezzo più basso ricevuto dagli altri (mai il nome)")
+async def set_supplier_best_price(fornitore_id: int, payload: ConvenienceChoice,
+                                  admin: Utente = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    _require_primary_tenant(admin)
+    link = await _current_link(db, fornitore_id)
+    if link is None:
+        raise HTTPException(status_code=404, detail="Nessun link attivo")
+    link.mostra_miglior_prezzo = payload.mostra
     await db.commit()
     return {"link": _link_view(link)}
 

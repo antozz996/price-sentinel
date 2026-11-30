@@ -59,6 +59,9 @@ class SupplierPriceLink(Base):
     ultima_conferma_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Scelta dell'ufficio, fornitore per fornitore: mostrargli se è il più conveniente (mai i prezzi altrui).
     mostra_convenienza: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Altra scelta dell'ufficio, sempre per fornitore: mostrargli anche il prezzo più basso ricevuto
+    # dagli altri (mai il nome), solo sui prodotti dove non è già il più conveniente.
+    mostra_miglior_prezzo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
     supplier = relationship("Fornitore", lazy="selectin")
 

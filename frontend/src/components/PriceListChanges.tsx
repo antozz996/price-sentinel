@@ -29,7 +29,7 @@ type Proposal = {
 };
 type CatalogProduct = { sku_interno: string; nome: string; categoria?: string | null; unita?: string | null };
 const UNITA_VENDITA: Record<string, string> = { KG: 'al kg', PZ: 'al pezzo', L: 'al litro', CT: 'a cartone', CASSA: 'a cassa' };
-type LinkView = { id: number; attivo: boolean; path?: string | null; created_at: string; ultima_conferma_at?: string | null; mostra_convenienza?: boolean };
+type LinkView = { id: number; attivo: boolean; path?: string | null; created_at: string; ultima_conferma_at?: string | null; mostra_convenienza?: boolean; mostra_miglior_prezzo?: boolean };
 type SupplierLink = { fornitore_id: number; fornitore: string; telefono?: string | null; link: LinkView | null };
 type Outcome = { applicate: number; chiusi: number; superate: number };
 
@@ -286,7 +286,12 @@ function LinkLine({ supplier, onChanged }: { supplier: SupplierLink; onChanged: 
         {link && <label style={{ ...muted, display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, cursor: 'pointer' }}>
           <input type="checkbox" disabled={busy} checked={!!link.mostra_convenienza}
             onChange={e => act(`/supplier/${supplier.fornitore_id}/convenienza`, undefined, { mostra: e.target.checked })} />
-          Mostra al fornitore se è il più conveniente (mai i prezzi degli altri)
+          Mostra al fornitore se è il più conveniente (senza prezzi)
+        </label>}
+        {link && <label style={{ ...muted, display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, cursor: 'pointer' }}>
+          <input type="checkbox" disabled={busy} checked={!!link.mostra_miglior_prezzo}
+            onChange={e => act(`/supplier/${supplier.fornitore_id}/miglior-prezzo`, undefined, { mostra: e.target.checked })} />
+          Mostra al fornitore il prezzo più basso ricevuto (senza il nome dell'altro fornitore)
         </label>}
         {note && <div style={{ ...muted, wordBreak: 'break-all' }}>{note}</div>}
       </div>
