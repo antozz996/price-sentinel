@@ -261,6 +261,8 @@ export default function SupplierOpenPriceList({ token }: { token: string }) {
   const panel: CSSProperties = { padding: 12, border: '1px solid var(--line)', borderRadius: 'var(--radius-md)', background: 'var(--bg-inset)' };
   const note: CSSProperties = { padding: 12, border: '1px solid var(--warn-border)', borderRadius: 'var(--radius-md)', background: 'var(--warn-bg)' };
   const linkButton: CSSProperties = { background: 'none', border: 'none', padding: 0, marginLeft: 6, color: 'var(--accent, #2563eb)', textDecoration: 'underline', cursor: 'pointer', font: 'inherit' };
+  // Link diretto al PDF (non un download via script): funziona anche nel browser interno di WhatsApp.
+  const pdfLink: CSSProperties = { display: 'inline-block', textDecoration: 'none' };
 
   if (loading) return <main style={wrap}><div style={box}>Caricamento listino…</div></main>;
   if (error && !data) return <main style={wrap}><div style={box}><h1>Listino non disponibile</h1><p>{error}</p></div></main>;
@@ -285,6 +287,8 @@ export default function SupplierOpenPriceList({ token }: { token: string }) {
           {!!done.nuovi && <li>{done.nuovi} {done.nuovi === 1 ? 'prodotto nuovo proposto' : 'prodotti nuovi proposti'}: li controlla il nostro ufficio acquisti prima di metterli in listino.</li>}
         </ul>
       </>}
+      <p><a className="btn-secondary" style={pdfLink} href={`${base}/pdf`} target="_blank" rel="noopener noreferrer">Scarica il vostro listino in PDF</a></p>
+      <p style={{ color: 'var(--text-secondary)' }}>Nel PDF trovate i prezzi validi oggi e, accanto, le variazioni che avete inviato e che valgono da una data successiva.</p>
       <p>Potete tornare su questo link quando volete per aggiornare i prezzi.</p>
     </div></main>;
   }
@@ -374,6 +378,9 @@ export default function SupplierOpenPriceList({ token }: { token: string }) {
     <p style={{ margin: '0 0 16px', color: 'var(--text-secondary)' }}>
       {total} prodotti{quoteList.length ? `, di cui ${quoteList.length} non ancora nel vostro listino` : ''} · link personale, sempre lo stesso, non scade
     </p>
+    {data.items.length > 0 && <p style={{ margin: '0 0 16px' }}>
+      <a className="btn-secondary" style={pdfLink} href={`${base}/pdf`} target="_blank" rel="noopener noreferrer">Scarica il vostro listino in PDF</a>
+    </p>}
     <NewSystemNotice />
 
     <div style={{ ...panel, marginBottom: 12 }}>

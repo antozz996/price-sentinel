@@ -11,7 +11,8 @@ from hashlib import sha256
 from types import SimpleNamespace
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,10 +26,12 @@ from app.api.v1.supplier_price_forms import (
     _format_label,
     _offer_formats,
     _check_quantity,
+    _pdf_disposition,
     _require_primary_tenant,
     _token_cipher,
 )
 from app.database import get_db
+from app.models.company_settings import CompanySettings
 from app.models.fornitori import Fornitore
 from app.models.listino import ORIGINE_LISTINO_APERTO, ListinoMaster
 from app.models.products import Product, SupplierProductAlias
@@ -64,6 +67,14 @@ from app.services.normalization import normalize_text
 from app.models.utenti import Utente
 from app.services.open_price_list_activation import _newer_row_exists, apply_change_now
 from app.services.open_price_list_forecast import Forecast, forecast_on
+from app.services.open_price_list_pdf import (
+    OpenListPdf,
+    PdfPrice,
+    PdfProposal,
+    generate_open_price_list_pdf,
+    pending_text,
+    sale_unit_label,
+)
 from app.services.open_price_list_rules import (
     ROME,
     annual_impact,
@@ -147,6 +158,45 @@ async def _spend_by_supplier_sku(db: AsyncSession, skus: set[str], today) -> dic
 @router.get("/public/{token}", summary="Listino aperto del fornitore")
 async def get_open_price_list(token: str, db: AsyncSession = Depends(get_db)):
     link, supplier_name = await _active_link(db, token)
+    page = await _open_price_list_page(db, link, supplier_name)
+    link.ultimo_accesso_at = datetime.now(timezone.utc)
+    await db.commit()
+    return page
+
+
+@router.get("/public/{token}/pdf", summary="PDF del listino del fornitore, scaricabile dal suo link")
+async def get_open_price_list_pdf(token: str, db: AsyncSession = Depends(get_db)):
+    """Gli stessi dati della pagina: prezzi validi oggi, variazioni in arrivo, proposte in attesa.
+    Mai i prezzi degli altri fornitori, anche se l'ufficio li mostra nella pagina."""
+    link, supplier_name = await _active_link(db, token)
+    page = await _open_price_list_page(db, link, supplier_name)
+    company = await db.scalar(select(CompanySettings.company_name).order_by(CompanySettings.id).limit(1))
+    proposals = [PdfProposal(
+        description=f"{quote['descrizione']} (vostro nome: {quote['in_attesa']['nome']})"
+        if normalize_text(quote["in_attesa"]["nome"]) != normalize_text(quote["descrizione"]) else quote["descrizione"],
+        sale_unit=sale_unit_label(quote["in_attesa"]["unita_vendita"], quote["in_attesa"]["contenuto_quantita"],
+                                  quote["in_attesa"]["contenuto_unita"]),
+        price=Decimal(quote["in_attesa"]["prezzo"]),
+    ) for quote in page["da_quotare"] if quote["in_attesa"]] + [PdfProposal(
+        description=f"{proposed['nome']} (prodotto nuovo)",
+        sale_unit=sale_unit_label(proposed["unita_vendita"], proposed["contenuto_quantita"], proposed["contenuto_unita"]),
+        price=Decimal(proposed["prezzo"]),
+    ) for proposed in page["prodotti_proposti"]]
+    content = await run_in_threadpool(generate_open_price_list_pdf, OpenListPdf(
+        company_name=company or "Price Sentinel", supplier_name=supplier_name, today=today_rome(),
+        prices=[PdfPrice(
+            description=item["descrizione"], wording=item["dicitura"], brand=item["marca"],
+            format=item["formato"], price=Decimal(item["prezzo"]),
+            pending=pending_text(item["in_attesa"], item["unita_in_attesa"]),
+        ) for item in page["items"]],
+        proposals=proposals,
+    ))
+    return Response(content=content, media_type="application/pdf", headers={
+        "Content-Disposition": _pdf_disposition(supplier_name, None), "Cache-Control": "no-store"})
+
+
+async def _open_price_list_page(db: AsyncSession, link: SupplierPriceLink, supplier_name: str) -> dict:
+    """Quello che il fornitore vede aprendo il link: lo usano la pagina e il PDF."""
     today = today_rome()
     rows = await _active_supplier_rows(db, link.fornitore_id)
     formats = await _offer_formats(db, link.fornitore_id, rows)
@@ -229,8 +279,6 @@ async def get_open_price_list(token: str, db: AsyncSession = Depends(get_db)):
         Product.sku_interno.in_(all_skus)).group_by(Product.category))).all() if all_skus else []
     settori = sorted({_SETTORE_ESEMPI.get((c or "").strip().casefold(), "food") for c, _n in categories if c},
                      key=lambda s: -sum(n for c, n in categories if _SETTORE_ESEMPI.get((c or "").strip().casefold(), "food") == s))
-    link.ultimo_accesso_at = datetime.now(timezone.utc)
-    await db.commit()
     return {
         "fornitore": supplier_name,
         "settori": settori,
