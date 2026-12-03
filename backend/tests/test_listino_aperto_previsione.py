@@ -160,15 +160,24 @@ class PricesDoNotExpireTest(unittest.TestCase):
         from unittest.mock import AsyncMock, MagicMock
         today = date(2026, 12, 2)
         result = MagicMock()
+        from datetime import datetime, timezone
+        sent = lambda day: datetime(2026, 11, day, 18, 0, tzinfo=timezone.utc)
         result.all.return_value = [
-            (1, "approved", date(2026, 11, 22)), (1, "approved", date(2026, 11, 29)),  # scaduto: sollecitare
-            (2, "approved", date(2026, 11, 29)), (2, "submitted", None),            # risposta in attesa
-            (3, "approved", date(2026, 12, 6)),                                      # ancora valido
-            (4, "approved", None),                                                   # senza data di fine
+            (1, "approved", date(2026, 11, 22), sent(2)), (1, "approved", date(2026, 11, 29), sent(9)),  # scaduto: sollecitare
+            (2, "approved", date(2026, 11, 29), sent(9)), (2, "submitted", None, sent(28)),           # risposta in attesa
+            (3, "approved", date(2026, 12, 6), sent(17)),                                              # ancora valido
+            (4, "approved", None, sent(17)),                                                           # senza data di fine
+            (5, "approved", date(2026, 11, 30), sent(17)),   # scaduto, ma dopo ha aggiornato i prezzi dal link fisso
+            (6, "approved", date(2026, 11, 29), sent(9)),    # scaduto; dal link aveva confermato solo PRIMA del modulo
+            (7, "approved", date(2026, 11, 29), sent(9)),    # scaduto; ha il link ma non l'ha mai usato
         ]
         db = MagicMock()
         db.execute = AsyncMock(return_value=result)
-        self.assertEqual(asyncio.run(links.expired_form_suppliers(db, today)), {1: date(2026, 11, 29)})
+        self.assertEqual(asyncio.run(links.expired_form_suppliers(db, today)),
+                         {1: date(2026, 11, 29), 5: date(2026, 11, 30), 6: date(2026, 11, 29), 7: date(2026, 11, 29)})
+        confirmations = {5: sent(27), 6: sent(5), 7: None, 1: None}
+        self.assertEqual(asyncio.run(links.expired_form_suppliers(db, today, confirmations)),
+                         {1: date(2026, 11, 29), 6: date(2026, 11, 29), 7: date(2026, 11, 29)})
 
 
 if __name__ == "__main__":
