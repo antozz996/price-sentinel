@@ -789,7 +789,7 @@ async def price_changes_overview(admin: Utente = Depends(require_admin), db: Asy
         SupplierPriceLink.attivo.is_(True)))).scalars().all()
     proposals = (await db.execute(select(SupplierProductProposal).where(
         SupplierProductProposal.stato == PROPOSTA_IN_ATTESA).order_by(SupplierProductProposal.id))).scalars().all()
-    form_ends = await expired_form_suppliers(db, today)
+    form_ends = await expired_form_suppliers(db, today, {link.fornitore_id: link.ultima_conferma_at for link in links})
     supplier_ids = ({c.fornitore_id for c in pending} | {link.fornitore_id for link in links}
                     | {p.fornitore_id for p in proposals} | set(form_ends))
     suppliers = {s.id: s for s in (await db.execute(select(Fornitore).options(noload("*")).where(
@@ -901,25 +901,33 @@ async def price_changes_overview(admin: Utente = Depends(require_admin), db: Asy
     }
 
 
-async def expired_form_suppliers(db: AsyncSession, today) -> dict[int, "date"]:
+async def expired_form_suppliers(db: AsyncSession, today,
+                                 link_confirmations: dict[int, datetime | None] | None = None) -> dict[int, "date"]:
     """Fornitori il cui ultimo modulo prezzi indicava «valido fino al» una data già passata.
 
     I prezzi non scadono: restano quelli a sistema finché il fornitore non manda il
     listino nuovo. Qui si raccoglie solo chi va sollecitato. Non compare chi ha già
-    una risposta in attesa di approvazione o un modulo approvato ancora valido.
+    una risposta in attesa di approvazione o un modulo approvato ancora valido, né chi
+    dopo l'ultimo modulo ha aggiornato o confermato i prezzi dal link fisso: quello è
+    il suo listino nuovo (link_confirmations = ultima conferma dal link, per fornitore).
     """
     requests = (await db.execute(select(
         SupplierPriceFormRequest.supplier_id, SupplierPriceFormRequest.status,
-        SupplierPriceFormRequest.validita_inviata_a,
+        SupplierPriceFormRequest.validita_inviata_a, SupplierPriceFormRequest.submitted_at,
     ).where(SupplierPriceFormRequest.status.in_(("approved", "submitted"))))).all()
     ends: dict[int, date] = {}
     still_valid: set[int] = set()
-    for supplier_id, status, valid_to in requests:
+    last_form: dict[int, datetime] = {}
+    for supplier_id, status, valid_to, submitted_at in requests:
+        if submitted_at and (supplier_id not in last_form or submitted_at > last_form[supplier_id]):
+            last_form[supplier_id] = submitted_at
         if status == "submitted" or valid_to is None or valid_to >= today:
             still_valid.add(supplier_id)
         elif valid_to > ends.get(supplier_id, date.min):
             ends[supplier_id] = valid_to
-    return {sid: end for sid, end in ends.items() if sid not in still_valid}
+    renewed_from_link = {sid for sid, confirmed in (link_confirmations or {}).items()
+                         if confirmed and (sid not in last_form or confirmed > last_form[sid])}
+    return {sid: end for sid, end in ends.items() if sid not in still_valid and sid not in renewed_from_link}
 
 
 class ConvenienceChoice(BaseModel):
