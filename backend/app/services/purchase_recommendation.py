@@ -4,6 +4,7 @@ from copy import deepcopy
 from decimal import Decimal
 
 from datetime import date
+from typing import Sequence
 
 from sqlalchemy import case, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +27,20 @@ def decimal_value(value) -> Decimal:
     return value if isinstance(value, Decimal) else Decimal(str(value))
 
 
+PRICE_STEP = Decimal("0.0001")
+
+
+def tie_rank(supplier_id: int, tie_preferences: Sequence[int]) -> int:
+    """Posizione tra i preferiti a parità di prezzo; chi non c'è viene dopo tutti."""
+    supplier_id = int(supplier_id)
+    return tie_preferences.index(supplier_id) if supplier_id in tie_preferences else len(tie_preferences)
+
+
+def price_order(price: Decimal, supplier_id: int, tie_preferences: Sequence[int] = ()) -> tuple:
+    """Ordine unico dei fornitori: prezzo (4 decimali), preferito a parità, id."""
+    return (price.quantize(PRICE_STEP), tie_rank(supplier_id, tie_preferences), int(supplier_id))
+
+
 def comparable_listino_price(row, product, alias=None) -> Decimal | None:
     """Prezzo di listino nell'unità di confronto della voce, None se non affidabile.
 
@@ -42,7 +57,9 @@ def comparable_listino_price(row, product, alias=None) -> Decimal | None:
     return normalized.normalized_unit_price if normalized.reliable else None
 
 
-def cheapest_comparable_listino(rows, product, aliases_by_id: dict | None = None):
+def cheapest_comparable_listino(
+    rows, product, aliases_by_id: dict | None = None, tie_preferences: Sequence[int] = (),
+):
     """Listino con il prezzo normalizzato più basso; None se nessuno è confrontabile."""
     aliases_by_id = aliases_by_id or {}
     best = None
@@ -50,7 +67,7 @@ def cheapest_comparable_listino(rows, product, aliases_by_id: dict | None = None
         price = comparable_listino_price(row, product, aliases_by_id.get(row.supplier_product_alias_id))
         if price is None:
             continue
-        key = (price, row.fornitore_id, row.id)
+        key = (*price_order(price, row.fornitore_id, tie_preferences), row.id)
         if best is None or key < best[0]:
             best = (key, row)
     return best[1] if best else None
@@ -162,8 +179,12 @@ def rank_supplier_offers(
     offers: list[dict],
     assessments: dict[int, dict] | None = None,
     policy: dict | None = None,
+    tie_preferences: Sequence[int] = (),
 ) -> dict:
-    """Return cheapest, recommended and selected offers without float arithmetic."""
+    """Return cheapest, recommended and selected offers without float arithmetic.
+
+    tie_preferences: fornitori preferiti solo a parità di prezzo, dal più al meno specifico.
+    """
     assessments = assessments or {}
     effective_policy = {**DEFAULT_POLICY, **(policy or {})}
     effective_policy["minimum_quality"] = int(effective_policy["minimum_quality"])
@@ -202,7 +223,7 @@ def rank_supplier_offers(
         offer["_unit_price"] = decimal_value(offer["unit_price_normalized"])
         ranked.append(offer)
 
-    ranked.sort(key=lambda item: (item["_unit_price"], int(item["supplier_id"])))
+    ranked.sort(key=lambda item: price_order(item["_unit_price"], item["supplier_id"], tie_preferences))
     absolute = ranked[0] if ranked else None
     eligible = [item for item in ranked if item["eligible"]]
     recommended = None
@@ -251,8 +272,7 @@ def rank_supplier_offers(
                     within_premium,
                     key=lambda item: (
                         -int(item["assessment"].get("quality_score", 3)),
-                        item["_unit_price"],
-                        int(item["supplier_id"]),
+                        *price_order(item["_unit_price"], item["supplier_id"], tie_preferences),
                     ),
                 )
                 reason = (
@@ -263,6 +283,12 @@ def rank_supplier_offers(
             else:
                 recommended = cheapest_eligible
                 reason = "best_eligible_price"
+
+    if reason == "best_eligible_price" and int(recommended["supplier_id"]) in tie_preferences and any(
+        item["supplier_id"] != recommended["supplier_id"] and item["_unit_price"] == recommended["_unit_price"]
+        for item in eligible
+    ):
+        reason = "tie_preference"
 
     requires_manual = effective_policy["selection_mode"] == "manual" and recommended is None
     selected = recommended
@@ -297,13 +323,14 @@ def rank_offers_keeping_incomparable(
     offers: list[dict],
     assessments: dict[int, dict] | None = None,
     policy: dict | None = None,
+    tie_preferences: Sequence[int] = (),
 ) -> dict:
     """rank_supplier_offers sulle offerte con prezzo normalizzato; le altre
     (unit_price_normalized None) restano in elenco come opzioni manuali, mai
     indicate come la più conveniente o consigliata."""
     comparable = [offer for offer in offers if offer.get("unit_price_normalized") is not None]
     manual = [deepcopy(offer) for offer in offers if offer.get("unit_price_normalized") is None]
-    recommendation = rank_supplier_offers(comparable, assessments, policy)
+    recommendation = rank_supplier_offers(comparable, assessments, policy, tie_preferences)
     assessments = assessments or {}
     for offer in manual:
         assessment = assessments.get(int(offer["supplier_id"])) or {

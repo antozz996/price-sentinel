@@ -167,6 +167,55 @@ async def run() -> None:
         check("prezzo non convertibile fuori classifica", not hidden["is_recommended"]
               and row["recommended_supplier_id"] == 2 and row["absolute_cheapest_supplier_id"] == 2)
 
+        await check_tie_preferences(client, admin)
+
+
+async def check_tie_preferences(client, admin) -> None:
+    """Preferito a parità di prezzo: matrice (con cache), ordini, precedenze, rinomina."""
+    with psycopg2.connect(DSN) as conn, conn.cursor() as cur:
+        cur.execute("""
+            insert into products(id,sku_interno,canonical_name,normalized_name,category,subcategory,comparison_unit,
+                is_commodity,is_active,unit_count,created_at,updated_at)
+            values (7,'BAS-A','Basilico sintetico','basilico sintetico','Food','Frutta','Pz',false,true,1,now(),now());
+            insert into master_subcategories(id,categoria_nome,nome,is_active,created_at,updated_at)
+            values (9001,'Food','Frutta',true,now(),now());
+            insert into listino_master(id,fornitore_id,sku_interno,descrizione,prezzo_pattuito,unita_misura,data_inizio_validita)
+            values (11,1,'BAS-A','Basilico',6.00,'Pz','2026-01-01'), (12,2,'BAS-A','Basilico',6.00,'Pz','2026-01-01');
+        """)
+    url = "/api/v1/smart-price-sheet/tie-preferences"
+
+    async def recommended():
+        page = (await client.get("/api/v1/smart-price-sheet/matrix?category=Food", headers=admin)).json()
+        row = by_sku(page["rows"])["BAS-A"]
+        return row["recommended_supplier_id"], row["recommendation_reason"]
+
+    async def ordered():
+        response = await client.post("/api/v1/ordini/settore/elabora", headers=admin, json={
+            "location_id": 1, "settore": "Food", "items": [{"product_id": 7, "canonical_name": "Basilico sintetico", "quantita": 1}]})
+        check("ordine elaborato", response.status_code == 200)
+        return [bundle["fornitore_id"] for bundle in response.json()["fornitori_ordini"]]
+
+    async def prefer(supplier_id, **scope):
+        response = await client.put(url, headers=admin, json={**scope, "supplier_id": supplier_id})
+        check(f"preferenza salvata {scope} -> {supplier_id}", response.status_code == 200)
+
+    check("senza preferito: id piu' basso", (await recommended())[0] == 1 and await ordered() == [1])
+    await prefer(2, category="food", subcategory="FRUTTA")
+    check("preferito della sottocategoria, cache aggiornata", await recommended() == (2, "tie_preference"))
+    check("ordine al preferito", await ordered() == [2])
+    await prefer(1, product_id=7)
+    check("il prodotto prevale sulla categoria", (await recommended())[0] == 1 and await ordered() == [1])
+    await prefer(None, product_id=7)
+    await prefer(2, category="Food", subcategory="Frutta")
+    check("una sola riga per categoria", len((await client.get(url, headers=admin)).json()) == 1)
+    response = await client.put("/api/v1/categories/subcategories/9001", headers=admin, json={"nome": "Erbe"})
+    check("rinomina sottocategoria", response.status_code == 200 and await recommended() == (2, "tie_preference"))
+    with psycopg2.connect(DSN) as conn, conn.cursor() as cur:
+        cur.execute("update listino_master set prezzo_pattuito=5.99 where id=11")
+    check("un centesimo in meno batte il preferito", (await recommended())[0] == 1 and await ordered() == [1])
+    response = await client.put(url, headers=admin, json={"supplier_id": 2})
+    check("senza prodotto ne' categoria rifiutato", response.status_code == 422)
+
 
 if __name__ == "__main__":
     asyncio.run(run())

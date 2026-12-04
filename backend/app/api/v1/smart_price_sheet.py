@@ -24,6 +24,7 @@ from app.models.purchase_policy import (
     ProductSupplierAssessment,
     ProductSupplierAssessmentAudit,
     PurchasePolicyDeviation,
+    PurchaseTiePreference,
     SupplierCategoryCapability,
 )
 from app.models.supplier_price_link import STATO_PROGRAMMATO, SupplierPriceChange
@@ -42,6 +43,7 @@ from app.schemas.smart_price_sheet import (
     DeviationUpdateRequest,
     PolicyUpsertRequest,
     SupplierSectorUpdateRequest,
+    TiePreferenceRequest,
     VariantPricePreviewRequest,
 )
 from app.services.purchase_recommendation import (
@@ -52,6 +54,7 @@ from app.services.purchase_recommendation import (
 )
 from app.services.smart_price_sheet import build_price_preview, commit_price_preview
 from app.services.smart_price_export import build_matrix_workbook
+from app.services.tie_preferences import load_tie_preferences, scope_filter
 from app.services.variant_price_import import build_variant_preview
 from app.services.sheet_sync_dry_run import stage_snapshot
 from app.services.normalized_price_workbook import parse_normalized_price_workbook, parse_normalized_sheet_values
@@ -507,6 +510,7 @@ async def matrix(
         }
 
     supplier_names = {row.id: row.nome_azienda for row in suppliers}
+    tie_preferences = await load_tie_preferences(db)
     rows = []
     for product in products:
         eligible_supplier_ids = supplier_scope.eligible_supplier_ids(
@@ -525,6 +529,7 @@ async def matrix(
             offers,
             effective_assessments.get(product.id, {}),
             effective_policies.get(product.id),
+            tie_preferences.for_product(product),
         )
         rows.append(
             {
@@ -1179,6 +1184,59 @@ async def upsert_policy(
     )
     await db.flush()
     return {"id": row.id, **after, "action": action, "updated_at": row.updated_at}
+
+
+@router.get("/tie-preferences")
+async def list_tie_preferences(
+    db: AsyncSession = Depends(get_db),
+    _: Utente = Depends(get_current_user),
+):
+    """Fornitori preferiti a parità di prezzo, per prodotto e per categoria."""
+    rows = (await db.execute(
+        select(PurchaseTiePreference, Fornitore.nome_azienda)
+        .join(Fornitore, Fornitore.id == PurchaseTiePreference.supplier_id)
+        .order_by(PurchaseTiePreference.id)
+    )).all()
+    return [
+        {
+            "product_id": row.product_id, "category": row.category, "subcategory": row.subcategory,
+            "supplier_id": row.supplier_id, "supplier_name": supplier_name,
+        }
+        for row, supplier_name in rows
+    ]
+
+
+@router.put("/tie-preferences")
+async def set_tie_preference(
+    payload: TiePreferenceRequest,
+    db: AsyncSession = Depends(get_db),
+    user: Utente = Depends(require_admin),
+):
+    if payload.product_id is not None:
+        await _validate_entities(db, product_id=payload.product_id)
+    if payload.supplier_id is not None and not await db.scalar(
+        select(Fornitore.id).where(Fornitore.id == payload.supplier_id)
+    ):
+        raise HTTPException(404, "Fornitore non trovato")
+    row = await db.scalar(
+        select(PurchaseTiePreference)
+        .where(*scope_filter(payload.product_id, payload.category, payload.subcategory))
+        .with_for_update()
+    )
+    if payload.supplier_id is None:
+        if row:
+            await db.delete(row)
+    else:
+        if row is None:
+            row = PurchaseTiePreference(
+                product_id=payload.product_id, category=payload.category, subcategory=payload.subcategory,
+            )
+            db.add(row)
+        row.supplier_id = payload.supplier_id
+        row.updated_by = user.id
+        row.updated_at = datetime.now(timezone.utc)
+    await db.flush()
+    return payload.model_dump()
 
 
 @router.get("/history")

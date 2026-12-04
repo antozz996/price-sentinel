@@ -36,6 +36,9 @@ class DummyExecuteResult:
     def scalars(self):
         return DummyScalarResult(self._item)
 
+    def all(self):
+        return []  # nessun preferito a parita' di prezzo
+
 
 class FakeDbSession:
     def __init__(self, location, fornitori, products, aliases, listini=None):

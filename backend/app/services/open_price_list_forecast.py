@@ -18,7 +18,8 @@ from sqlalchemy.orm import noload
 from app.models.listino import ListinoMaster
 from app.models.products import Product, SupplierProductAlias
 from app.models.supplier_price_link import STATO_PROGRAMMATO, TIPO_NON_TRATTATO, SupplierPriceChange, offer_key
-from app.services.purchase_recommendation import comparable_listino_price
+from app.services.purchase_recommendation import comparable_listino_price, price_order
+from app.services.tie_preferences import load_tie_preferences
 
 
 @dataclass
@@ -27,12 +28,13 @@ class Forecast:
     giorno: date
     prezzi: dict[int, Decimal] = field(default_factory=dict)   # fornitore_id -> prezzo nell'unità di confronto
     unita_confronto: str | None = None
+    preferiti: tuple[int, ...] = ()                            # vincono solo a parità di prezzo
 
     @property
     def migliore(self) -> int | None:
         if not self.prezzi:
             return None
-        return min(self.prezzi.items(), key=lambda item: (item[1], item[0]))[0]
+        return min(self.prezzi.items(), key=lambda item: price_order(item[1], item[0], self.preferiti))[0]
 
 
 _COLUMNS = [column.key for column in ListinoMaster.__table__.columns]
@@ -87,9 +89,11 @@ def apply_scheduled(rows, changes, day: date) -> list:
     return result
 
 
-def forecast_for_product(rows, product, aliases_by_id: dict, day: date) -> Forecast:
+def forecast_for_product(rows, product, aliases_by_id: dict, day: date,
+                         preferiti: tuple[int, ...] = ()) -> Forecast:
     """Prezzo confrontabile più basso di ogni fornitore (tra le sue varianti) per una voce."""
-    forecast = Forecast(giorno=day, unita_confronto=getattr(product, "comparison_unit", None))
+    forecast = Forecast(giorno=day, unita_confronto=getattr(product, "comparison_unit", None),
+                        preferiti=preferiti)
     for row in rows:
         price = comparable_listino_price(row, product, aliases_by_id.get(row.supplier_product_alias_id))
         if price is None:
@@ -119,8 +123,10 @@ async def forecast_on(db: AsyncSession, skus: set[str], day: date) -> dict[str, 
     alias_ids = {row.supplier_product_alias_id for row in rows if row.supplier_product_alias_id}
     aliases = {a.id: a for a in (await db.execute(select(SupplierProductAlias).options(noload("*")).where(
         SupplierProductAlias.id.in_(alias_ids)))).scalars().all()} if alias_ids else {}
+    preferences = await load_tie_preferences(db)
     by_sku: dict[str, list] = {}
     for row in apply_scheduled(rows, changes, day):
         by_sku.setdefault(row.sku_interno, []).append(row)
-    return {sku: forecast_for_product(by_sku.get(sku, []), products.get(sku), aliases, day)
+    return {sku: forecast_for_product(by_sku.get(sku, []), products[sku], aliases, day,
+                                      preferences.for_product(products[sku]))
             for sku in skus if sku in products}

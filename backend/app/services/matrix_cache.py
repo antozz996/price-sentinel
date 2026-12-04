@@ -50,6 +50,7 @@ SOURCE_TABLES = (
     "product_purchase_policies",
     "product_supplier_assessments",
     "products",
+    "purchase_tie_preferences",
     "righe_escluse_statistiche",
     "righe_fattura",
     "skus_esclusi",
