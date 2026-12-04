@@ -33,6 +33,7 @@ from app.services.normalization import normalize_text
 from app.services.order_quantities import order_quantity_summary
 from app.services.open_price_list_forecast import price_day, with_scheduled
 from app.services.purchase_recommendation import cheapest_comparable_listino
+from app.services.tie_preferences import load_tie_preferences
 
 router = APIRouter()
 
@@ -652,6 +653,7 @@ async def elabora_ordine_settore(
     # I prezzi si leggono al giorno di consegna, con gli aumenti già programmati dai fornitori:
     # un ordine per dopo la data fissa va già al fornitore che allora sarà il più conveniente.
     price_on = price_day(data.data_consegna, today)
+    tie_preferences = await load_tie_preferences(db)
     for it in data.items:
         product = await db.get(Product, it.product_id)
         if not product:
@@ -753,7 +755,9 @@ async def elabora_ordine_settore(
                     aliases_by_id = {a.id: a for a in (await db.scalars(
                         select(SupplierProductAlias).where(SupplierProductAlias.id.in_(alias_ids))
                     )).all()}
-                best_listino = cheapest_comparable_listino(candidate_rows, product, aliases_by_id)
+                best_listino = cheapest_comparable_listino(
+                    candidate_rows, product, aliases_by_id, tie_preferences.for_product(product),
+                )
                 if best_listino:
                     chosen_supplier_id = best_listino.fornitore_id
                     unit_price = float(best_listino.prezzo_pattuito)

@@ -51,6 +51,9 @@ type MatrixRow = {
     reason?: string | null
   } | null
 }
+// Preferito solo a parità di prezzo: per un prodotto o per una categoria/sottocategoria.
+type TieScope = { product_id: number } | { category: string; subcategory: string | null }
+type TiePreference = { product_id: number | null; category: string | null; subcategory: string | null; supplier_id: number; supplier_name: string }
 type MatrixResponse = {
   total: number
   limit: number
@@ -388,6 +391,7 @@ export default function SmartPriceSheet({ isAdmin }: { isAdmin: boolean }) {
 
   const [editing, setEditing] = useState<{ product: MatrixRow; supplier: Supplier; price: string; uom: string } | null>(null)
   const [forceLabel, setForceLabel] = useState('')
+  const [tiePreferences, setTiePreferences] = useState<TiePreference[]>([])
   const [historyRows, setHistoryRows] = useState<any[]>([])
   const [auditRows, setAuditRows] = useState<any[]>([])
   const [deviations, setDeviations] = useState<any[]>([])
@@ -401,9 +405,41 @@ export default function SmartPriceSheet({ isAdmin }: { isAdmin: boolean }) {
     }
   }
 
+  async function loadTiePreferences() {
+    try {
+      const data = await fetchWithAuth('/smart-price-sheet/tie-preferences') as TiePreference[]
+      if (Array.isArray(data)) setTiePreferences(data)
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }
+
   useEffect(() => {
     void loadSubcategoriesList()
+    void loadTiePreferences()
   }, [])
+
+  const sameName = (a?: string | null, b?: string | null) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase()
+
+  function categoryTie(category: string, subcategory: string | null) {
+    return tiePreferences.find(item => item.product_id === null && sameName(item.category, category) && sameName(item.subcategory, subcategory))
+  }
+
+  async function saveTiePreference(scope: TieScope, supplierId: number | null) {
+    setLoading(true); setError(null)
+    try {
+      await fetchWithAuth('/smart-price-sheet/tie-preferences', {
+        method: 'PUT', body: JSON.stringify({ ...scope, supplier_id: supplierId }),
+      })
+      setNotice(supplierId ? 'Preferito a parità di prezzo salvato: un prezzo più basso vince comunque.' : 'Preferito a parità di prezzo tolto.')
+      setEditing(null)
+      await Promise.all([loadTiePreferences(), loadMatrix()])
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setLoading(false)
+    }
+  }
 
   async function loadMatrix(customOffset?: number, customCategory?: string, customSubcategory?: string) {
     setLoading(true)
@@ -1013,6 +1049,28 @@ export default function SmartPriceSheet({ isAdmin }: { isAdmin: boolean }) {
           </div>
         )}
 
+        {isAdmin && selectedMatrixCategory !== 'all' && (() => {
+          const subcategory = selectedMatrixSubcategory === 'all' ? null : selectedMatrixSubcategory
+          const current = categoryTie(selectedMatrixCategory, subcategory)
+          const inherited = subcategory ? categoryTie(selectedMatrixCategory, null) : undefined
+          const options = matrix?.suppliers || []
+          return (
+            <label style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: 13, color: 'var(--text-secondary)', fontWeight: 600 }}>
+              A parità di prezzo in {selectedMatrixCategory}{subcategory ? ` · ${subcategory}` : ''} preferisci:
+              <select
+                style={{ ...input, padding: '6px 10px' }}
+                disabled={loading}
+                value={current?.supplier_id ?? ''}
+                onChange={event => void saveTiePreference({ category: selectedMatrixCategory, subcategory }, event.target.value ? Number(event.target.value) : null)}
+              >
+                <option value="">{inherited ? `Come ${selectedMatrixCategory}: ${inherited.supplier_name}` : 'Nessun preferito'}</option>
+                {current && !options.some(item => item.id === current.supplier_id) && <option value={current.supplier_id}>{current.supplier_name}</option>}
+                {options.map(supplier => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}
+              </select>
+            </label>
+          )
+        })()}
+
         <details><summary style={{ cursor: 'pointer', color: 'var(--text-secondary)' }}>Colonne fornitori ({visibleSuppliers.length}/{matrix?.suppliers.length || 0})</summary><div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', paddingTop: 12 }}>{(matrix?.suppliers || []).map(supplier => <label key={supplier.id} style={{ fontSize: 13 }}><input type="checkbox" checked={selectedSupplierIds.includes(supplier.id)} onChange={() => setSelectedSupplierIds(current => current.includes(supplier.id) ? current.filter(id => id !== supplier.id) : [...current, supplier.id])} /> {supplier.name}</label>)}</div></details>
         {loading ? <div style={{ padding: 30, textAlign: 'center' }}>Caricamento…</div> : <div style={{ overflow: 'auto', maxHeight: '65vh' }}><table className="ds-table" style={{ minWidth: 700, width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
           <thead style={{ position: 'sticky', top: 0, background: 'var(--bg-inset)', zIndex: 2 }}><tr><th style={{ textAlign: 'left', padding: 12, minWidth: 240 }}>Prodotto principale</th><th style={{ padding: 12, textAlign: 'right' }} title="Fatture d'acquisto che contengono il prodotto (escluse note di credito e omaggi)">Acquisti</th><th style={{ padding: 12, textAlign: 'right', minWidth: 110 }} title="Quantità comprata nell'unità del prodotto, note di credito sottratte, omaggi esclusi">Quantità</th><th style={{ padding: 12, textAlign: 'right', minWidth: 100 }} title="Spesa netta, note di credito sottratte">Spesa</th><th style={{ padding: 12, minWidth: 100 }}>Ultimo acquisto</th>{visibleSuppliers.map(supplier => <th key={supplier.id} style={{ padding: 12, minWidth: 155 }}>{supplier.name}</th>)}</tr></thead>
@@ -1130,7 +1188,7 @@ export default function SmartPriceSheet({ isAdmin }: { isAdmin: boolean }) {
                           ⭐ SCELTO {row.policy?.reason ? `· ${row.policy.reason}` : ''}
                         </span>
                       ) : isAutoRecommended ? (
-                        <span style={{ color: 'var(--ok)', fontWeight: 600 }}>✓ CONSIGLIATO</span>
+                        <span style={{ color: 'var(--ok)', fontWeight: 600 }}>✓ CONSIGLIATO{row.recommendation_reason === 'tie_preference' ? ' · preferito a parità' : ''}</span>
                       ) : isOtherWhenForced ? (
                         <span style={{ color: 'var(--text-secondary)' }}>alternativo</span>
                       ) : (
@@ -1176,6 +1234,28 @@ export default function SmartPriceSheet({ isAdmin }: { isAdmin: boolean }) {
               </div>
               <button className="btn btn-primary" onClick={createCellPreview} style={{ alignSelf: 'flex-start' }}><Check size={15} /> Aggiorna Prezzo</button>
             </div>
+
+            {/* Preferito solo a parità di prezzo */}
+            {(() => {
+              const isPreferred = tiePreferences.some(item => item.product_id === editing.product.product_id && item.supplier_id === editing.supplier.id)
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 14, background: 'var(--ok-bg)', borderRadius: 8, border: '1px solid var(--ok)' }}>
+                  <strong style={{ color: 'var(--ok)' }}>Preferito a parità di prezzo</strong>
+                  <p style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary)' }}>
+                    Solo per questo prodotto, e solo se il prezzo è uguale: se un altro fornitore costa meno, vince lui. Prevale sul preferito della categoria.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={loading}
+                    style={{ alignSelf: 'flex-start' }}
+                    onClick={() => void saveTiePreference({ product_id: editing.product.product_id }, isPreferred ? null : editing.supplier.id)}
+                  >
+                    {isPreferred ? 'Togli preferenza' : `Preferisci ${editing.supplier.name} a parità di prezzo`}
+                  </button>
+                </div>
+              )
+            })()}
 
             {/* Sezione 2: Forza Acquisto & Etichetta */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 14, background: 'var(--warn-bg)', borderRadius: 8, border: '1px solid var(--warn-border)' }}>

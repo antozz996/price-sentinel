@@ -153,6 +153,24 @@ class PolicyUpsertRequest(BaseModel):
         return self
 
 
+class TiePreferenceRequest(BaseModel):
+    """Preferito a parità di prezzo: per un prodotto oppure per una categoria/sottocategoria."""
+    product_id: int | None = Field(default=None, gt=0)
+    category: str | None = Field(default=None, max_length=100)
+    subcategory: str | None = Field(default=None, max_length=100)
+    supplier_id: int | None = Field(default=None, gt=0, description="null = togli la preferenza")
+
+    @model_validator(mode="after")
+    def one_scope(self):
+        self.category = (self.category or "").strip() or None
+        self.subcategory = (self.subcategory or "").strip() or None
+        if (self.product_id is None) == (self.category is None):
+            raise ValueError("Indica un prodotto oppure una categoria")
+        if self.product_id is not None and self.subcategory is not None:
+            raise ValueError("La sottocategoria vale solo con la categoria")
+        return self
+
+
 class DeviationCreateRequest(BaseModel):
     dedupe_key: str = Field(min_length=8, max_length=255)
     product_id: int = Field(gt=0)

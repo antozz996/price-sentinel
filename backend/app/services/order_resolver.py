@@ -18,6 +18,7 @@ from app.services.purchase_recommendation import (
     load_effective_purchase_context,
     rank_supplier_offers,
 )
+from app.services.tie_preferences import load_tie_preferences
 
 
 def convert_requested_quantity(requested_qty, requested_unit, comp_unit, unit_count, volume_ml, weight_g) -> Decimal:
@@ -362,7 +363,10 @@ async def resolve_order_item(
     assessments, policy = await load_effective_purchase_context(
         db, matched_product.id, location_id
     )
-    recommendation = rank_supplier_offers(offers, assessments, policy)
+    preferences = await load_tie_preferences(db)
+    recommendation = rank_supplier_offers(
+        offers, assessments, policy, preferences.for_product(matched_product)
+    )
     # Offerte con unità mancante sono incluse come opzioni manuali e non
     # influenzano il ranking o la scelta automatica basata sul prezzo unitario.
     for offer in incomplete_unit_offers:

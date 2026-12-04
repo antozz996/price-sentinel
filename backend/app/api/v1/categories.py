@@ -16,6 +16,7 @@ from app.models.categories import MasterCategory, MasterSubcategory
 from app.models.fornitori import Fornitore
 from app.models.products import Product
 from app.models.purchase_policy import SupplierCategoryCapability, SupplierSubcategoryCapability
+from app.services.tie_preferences import delete_tie_subcategory, rename_tie_category, rename_tie_subcategory
 from app.models.utenti import Utente
 from app.schemas.categories import (
     CategoryCreate,
@@ -682,6 +683,7 @@ async def update_subcategory(
                 )
                 .values(subcategory=clean_name)
             )
+            await rename_tie_subcategory(db, sub.categoria_nome, old_name, clean_name)
             sub.nome = clean_name
 
     if data.descrizione is not None:
@@ -741,6 +743,8 @@ async def delete_subcategory(
         )
     )
 
+    await delete_tie_subcategory(db, sub.categoria_nome, sub.nome)
+
     await db.delete(sub)
     await db.flush()
     return None
@@ -791,6 +795,7 @@ async def update_category(
                 .where(func.lower(func.btrim(SupplierCategoryCapability.category)) == old_name.casefold())
                 .values(category=clean_name)
             )
+            await rename_tie_category(db, old_name, clean_name)
             cat.nome = clean_name
 
     if data.descrizione is not None:

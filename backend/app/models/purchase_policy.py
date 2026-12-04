@@ -282,6 +282,47 @@ class ProductPurchasePolicyAudit(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class PurchaseTiePreference(Base):
+    """Fornitore preferito solo a parità di prezzo: per un prodotto, oppure per una
+    categoria (con o senza sottocategoria). Non è una forzatura: un prezzo più basso vince."""
+
+    __tablename__ = "purchase_tie_preferences"
+    __table_args__ = (
+        CheckConstraint(
+            "(product_id is not null and category is null and subcategory is null) or "
+            "(product_id is null and category is not null)",
+            name="ck_purchase_tie_preferences_scope",
+        ),
+        Index(
+            "uq_purchase_tie_preference_product",
+            "product_id",
+            unique=True,
+            postgresql_where=text("product_id is not null"),
+        ),
+        Index(
+            "uq_purchase_tie_preference_category",
+            text("lower(btrim(category))"),
+            text("coalesce(lower(btrim(subcategory)), '')"),
+            unique=True,
+            postgresql_where=text("product_id is null"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    product_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=True
+    )
+    category: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    subcategory: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    supplier_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("fornitori.id", ondelete="CASCADE"), nullable=False
+    )
+    updated_by: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("utenti.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class PurchasePolicyDeviation(Base):
     __tablename__ = "purchase_policy_deviations"
     __table_args__ = (

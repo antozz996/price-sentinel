@@ -29,9 +29,13 @@ from sqlalchemy.dialects import postgresql  # noqa: E402
 from app.models.products import Product, SupplierProductAlias  # noqa: E402
 from app.services import smart_price_sheet as sps  # noqa: E402
 from app.services.purchase_recommendation import (  # noqa: E402
+    cheapest_comparable_listino,
     comparable_listino_price,
     rank_offers_keeping_incomparable,
 )
+from app.schemas.smart_price_sheet import TiePreferenceRequest  # noqa: E402
+from app.services.open_price_list_forecast import Forecast  # noqa: E402
+from app.services.tie_preferences import TiePreferences  # noqa: E402
 from app.services.smart_price_spot import SpotLine, compute_spot_offers, spot_lines_query  # noqa: E402
 
 TODAY = date(2026, 11, 15)
@@ -59,6 +63,56 @@ def line(rid, sku, supplier, location, day, code, description, unit, price, disc
 def ranked(offers):
     result = rank_offers_keeping_incomparable([dict(o) for o in offers.values()])
     return result["recommended_offer"]["supplier_id"] if result["recommended_offer"] else None, result
+
+
+class PreferitoAParitaTest(unittest.TestCase):
+    """Basilico polistirolo: 6,00 da due fornitori. Il preferito vince solo a parità."""
+
+    @staticmethod
+    def offers(first="6.0000", second="6.0000"):
+        return [{"supplier_id": 4, "unit_price_normalized": first}, {"supplier_id": 30, "unit_price_normalized": second}]
+
+    def pick(self, offers, preferences=(), policy=None, assessments=None):
+        result = rank_offers_keeping_incomparable(offers, assessments, policy, preferences)
+        return result["recommended_offer"]["supplier_id"], result["recommendation_reason"]
+
+    def test_senza_preferito_resta_id_piu_basso(self):
+        self.assertEqual(self.pick(self.offers()), (4, "best_eligible_price"))
+
+    def test_preferito_vince_a_parita(self):
+        self.assertEqual(self.pick(self.offers(), (30,)), (30, "tie_preference"))
+
+    def test_un_centesimo_in_meno_batte_il_preferito(self):
+        self.assertEqual(self.pick(self.offers(first="5.9900"), (30,)), (4, "best_eligible_price"))
+
+    def test_bloccato_e_forzato_prevalgono(self):
+        blocked = {30: {"status": "blocked", "quality_score": 3}}
+        self.assertEqual(self.pick(self.offers(), (30,), assessments=blocked)[0], 4)
+        forced = {"selection_mode": "manual", "preferred_supplier_id": 4}
+        self.assertEqual(self.pick(self.offers(), (30,), policy=forced), (4, "manual_preferred_supplier"))
+
+    def test_precedenza_prodotto_sottocategoria_categoria(self):
+        prefs = TiePreferences(by_product={1: 7}, by_category={("food", "frutta"): 8, ("food", ""): 9})
+        item = SimpleNamespace(id=1, category=" Food", subcategory="FRUTTA")
+        self.assertEqual(prefs.for_product(item), (7, 8, 9))
+        self.assertEqual(prefs.for_product(SimpleNamespace(id=2, category="Food", subcategory=None)), (9,))
+        self.assertEqual(prefs.for_product(SimpleNamespace(id=2, category=None, subcategory=None)), ())
+
+    def test_ordini_e_previsione_usano_lo_stesso_desempate(self):
+        rows = [SimpleNamespace(id=i, fornitore_id=f, prezzo_pattuito=Decimal("6"), unita_misura="Pz",
+                                supplier_product_alias_id=None) for i, f in ((1, 4), (2, 30))]
+        item = product(1, "BAS", "BASILICO", category="Food")
+        self.assertEqual(cheapest_comparable_listino(rows, item).fornitore_id, 4)
+        self.assertEqual(cheapest_comparable_listino(rows, item, None, (30,)).fornitore_id, 30)
+        prices = {4: Decimal("6"), 30: Decimal("6")}
+        self.assertEqual(Forecast(giorno=TODAY, prezzi=prices, preferiti=(30,)).migliore, 30)
+        self.assertEqual(Forecast(giorno=TODAY, prezzi={**prices, 4: Decimal("5.99")}, preferiti=(30,)).migliore, 4)
+
+    def test_richiesta_prodotto_oppure_categoria(self):
+        self.assertEqual(TiePreferenceRequest(category=" Food ", subcategory=" ", supplier_id=3).category, "Food")
+        for bad in ({}, {"product_id": 1, "category": "Food"}, {"product_id": 1, "subcategory": "Frutta"}):
+            with self.assertRaises(ValueError):
+                TiePreferenceRequest(**bad, supplier_id=3)
 
 
 TOVAGLIETTA = product(2738, "CAN-3-12868-1794582617", "TOVAGLIETTA CARTAPAGLIA 30X40 500PZ")

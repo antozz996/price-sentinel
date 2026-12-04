@@ -22,6 +22,7 @@ from app.models.listino import ListinoMaster
 from app.models.products import SupplierProductAlias
 from app.services.purchase_lines import purchase_lines_select
 from app.services.purchase_recommendation import cheapest_comparable_listino
+from app.services.tie_preferences import load_tie_preferences
 
 USUAL_SUPPLIER_DAYS = 365
 
@@ -87,14 +88,14 @@ async def usual_suppliers(db, user, skus: list[str], today: date) -> dict[str, i
     return pick_usual_suppliers(rows)
 
 
-def pick_best_listino(rows: list, product, aliases_by_id: dict):
+def pick_best_listino(rows: list, product, aliases_by_id: dict, tie_preferences: tuple[int, ...] = ()):
     """Listino più conveniente nell'unità di confronto.
 
     Se nessun listino è confrontabile (unità mancante o conversione incerta) ma
     sono tutti dello stesso fornitore, si mostra il suo listino più recente:
     non c'è nessun confronto da sbagliare. Altrimenti None.
     """
-    best = cheapest_comparable_listino(rows, product, aliases_by_id)
+    best = cheapest_comparable_listino(rows, product, aliases_by_id, tie_preferences)
     if best is not None:
         return best
     if rows and len({row.fornitore_id for row in rows}) == 1:
@@ -128,9 +129,11 @@ async def best_current_listini(db, products: list, today: date) -> dict[str, Lis
     rows_by_sku: dict[str, list] = {}
     for row in listini:
         rows_by_sku.setdefault(row.sku_interno, []).append(row)
+    preferences = await load_tie_preferences(db)
     result: dict[str, ListinoMaster] = {}
     for sku, rows in rows_by_sku.items():
-        best = pick_best_listino(rows, by_sku_product.get(sku), aliases_by_id)
+        product = by_sku_product[sku]
+        best = pick_best_listino(rows, product, aliases_by_id, preferences.for_product(product))
         if best is not None:
             result[sku] = best
     return result
