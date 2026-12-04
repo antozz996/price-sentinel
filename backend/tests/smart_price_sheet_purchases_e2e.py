@@ -145,6 +145,28 @@ async def run() -> None:
         response = await client.get(f"{base}&sort=prezzo", headers=admin)
         check("sort non valido rifiutato", response.status_code == 422)
 
+        # Voce al Kg: il fornitore 1 vende a pezzo senza peso (non convertibile), il 2 una confezione da 1 kg.
+        with psycopg2.connect(DSN) as conn, conn.cursor() as cur:
+            cur.execute("""
+                insert into fornitori(id,partita_iva,nome_azienda,attivo_whitelist) values (2,'10000000002','Secondo sintetico',true);
+                insert into products(id,sku_interno,canonical_name,normalized_name,category,comparison_unit,
+                    is_commodity,is_active,unit_count,created_at,updated_at)
+                values (6,'FOOD-A','Broccolo sintetico','broccolo sintetico','Food','Kg',false,true,1,now(),now());
+                insert into supplier_product_aliases(id,supplier_id,product_id,supplier_code,raw_description,normalized_description,
+                    pack_qty,weight_g,status,confidence_score,source,first_seen_at,last_seen_at,created_at,updated_at)
+                values (1,1,6,'OFF-1','Broccolo','broccolo',1,null,'approved',1,'normalized_sheet_offer',now(),now(),now(),now()),
+                       (2,2,6,'OFF-2','Broccolo','broccolo',1,1000,'approved',1,'normalized_sheet_offer',now(),now(),now(),now());
+                insert into listino_master(id,fornitore_id,sku_interno,descrizione,prezzo_pattuito,unita_misura,data_inizio_validita,supplier_product_alias_id)
+                values (1,1,'FOOD-A','Broccolo',1.99,'conf','2026-01-01',1),
+                       (2,2,'FOOD-A','Broccolo',2.00,'conf','2026-01-01',2);
+            """)
+        row = (await client.get("/api/v1/smart-price-sheet/matrix?category=Food", headers=admin)).json()["rows"][0]
+        hidden = row["offers"].get("1")
+        check("prezzo non convertibile visibile", hidden is not None and hidden["price"] == "1.9900"
+              and hidden["unit_price_normalized"] is None)
+        check("prezzo non convertibile fuori classifica", not hidden["is_recommended"]
+              and row["recommended_supplier_id"] == 2 and row["absolute_cheapest_supplier_id"] == 2)
+
 
 if __name__ == "__main__":
     asyncio.run(run())

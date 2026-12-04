@@ -458,7 +458,19 @@ async def matrix(
             if not alias or alias.source != "normalized_sheet_offer":
                 continue
             variant = next((offer for offer in variant_offers_by_sku[row.sku_interno] if offer["offer_id"] == alias.supplier_code), None)
-            if not variant or variant["comparison_price"] is None:
+            if not variant:
+                continue
+            if variant["comparison_price"] is None:
+                # Non convertibile nell'unità della voce: si vede lo stesso (mai una casella
+                # vuota), ma fuori classifica e solo se il fornitore non ha offerte confrontabili.
+                prices.setdefault(key, {
+                    "supplier_id": row.fornitore_id,
+                    "unit_price_normalized": None,
+                    "comparison_reliable": False,
+                    "price": variant["price"],
+                    "source_type": "contratto", "uom": row.unita_misura,
+                    "offer_id": variant["offer_id"],
+                })
                 continue
             previous = prices.get(key)
             if (
