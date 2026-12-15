@@ -145,7 +145,7 @@ export default function SimpleOrderFlow({ userProfile, accountName, onLogout }: 
     return (catalog?.products || [])
       .filter(p => orderSector(p.category) === sector)
       .filter(p => !term || p.canonical_name.toLowerCase().includes(term) || (p.order_name || '').toLowerCase().includes(term)
-        || (p.brand || '').toLowerCase().includes(term))
+        || (p.subcategory || '').toLowerCase().includes(term) || (p.brand || '').toLowerCase().includes(term))
       .sort((a, b) => (a.order_name || a.canonical_name).localeCompare(b.order_name || b.canonical_name, 'it'))
   }, [catalog, sector, search])
 

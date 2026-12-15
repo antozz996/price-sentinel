@@ -252,6 +252,7 @@ async def matrix(
             or_(
                 Product.canonical_name.ilike(term),
                 Product.order_name.ilike(term),
+                Product.subcategory.ilike(term),
                 Product.sku_interno.ilike(term),
             )
         )
