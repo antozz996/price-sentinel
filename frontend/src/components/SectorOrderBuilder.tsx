@@ -591,8 +591,9 @@ export default function SectorOrderBuilder({ userProfile }: SectorOrderBuilderPr
       const matchSearch = !search 
         || p.canonical_name.toLowerCase().includes(search)
         || (p.order_name && p.order_name.toLowerCase().includes(search))
+        || (p.subcategory && p.subcategory.toLowerCase().includes(search))
         || (p.sku_interno && p.sku_interno.toLowerCase().includes(search))
-        || (p.brand && p.brand.toLowerCase().includes(search))
+        || (p.brand&& p.brand.toLowerCase().includes(search))
         || (effSup.supplier_name && effSup.supplier_name.toLowerCase().includes(search))
         || (p.offers && Object.values(p.offers).some(o => o.supplier_name.toLowerCase().includes(search)));
       return matchSector && matchSubcat && matchSearch;
@@ -1339,7 +1340,7 @@ export default function SectorOrderBuilder({ userProfile }: SectorOrderBuilderPr
           <Search size={15} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
           <input
             type="text"
-            placeholder="Cerca per nome informale, prodotto, SKU, marca o fornitore..."
+            placeholder="Cerca per nome informale, prodotto, sottocategoria, SKU, marca o fornitore..."
             value={searchTerm}
             onChange={e => setSearchTerm(e.target.value)}
             style={{
