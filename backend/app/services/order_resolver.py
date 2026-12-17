@@ -257,18 +257,22 @@ async def resolve_order_item(
         if listino:
             price_val = Decimal(str(listino.prezzo_pattuito))
         elif not variant_offer:
-            # Fallback spot su fatture passate
+            # Fallback spot: ultimo prezzo davvero pagato. Storni (prezzo negativo),
+            # omaggi e note di credito non sono un prezzo d'acquisto.
             from app.models.fatture import RigaFattura, Fattura
+            from app.services.purchase_lines import counts_for_average_sql
             spot_stmt = (
                 select(RigaFattura.prezzo_netto_normalizzato)
                 .join(Fattura)
                 .where(
                     and_(
                         Fattura.fornitore_id == alias.supplier_id,
-                        RigaFattura.sku_interno == prod.sku_interno
+                        RigaFattura.sku_interno == prod.sku_interno,
+                        RigaFattura.prezzo_netto_normalizzato > 0,
+                        counts_for_average_sql(RigaFattura, Fattura.tipo_documento),
                     )
                 )
-                .order_by(Fattura.data_documento.desc())
+                .order_by(Fattura.data_documento.desc(), RigaFattura.id.desc())
                 .limit(1)
             )
             spot_res = await db.execute(spot_stmt)
