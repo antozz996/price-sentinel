@@ -14,9 +14,9 @@ services:
       ENVIRONMENT: production
       DEBUG: "false"
       AUTOMATION_ENABLED: "true"
-      # Price check restarted on 2026-11-06 (user decision): invoices uploaded
-      # before this moment no longer create anomalies.
-      ANOMALY_CHECK_START: "2026-11-06T18:00:00+00:00"
+      # Price check restarts on 2027-01-01, Italian time (user decision): invoices
+      # uploaded before this moment do not create anomalies.
+      ANOMALY_CHECK_START: "2027-01-01T00:00:00+01:00"
     command:
       - sh
       - -ec
