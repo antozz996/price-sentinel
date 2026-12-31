@@ -375,13 +375,15 @@ def extract_candidate_attributes(text: str) -> dict:
 
 
 _LOT_DETAILS = re.compile(
-    r"(?:(\s+[A-Za-z]{2}\s+(?:I{1,2}|E|EXTRA)\s+\S+)?\s+\(?\s*LOTTO\b.*|\s+L\.\s*\d{1,3}/20\d{2}\s*)$",
+    r"(?:(\s+[A-Za-z]{2}\s+(?:I{1,2}|E|EXTRA)\s+\S+)?\s+\(?\s*LOTTO\b.*|\s+L\.\s*\d{1,3}/20\d{2}\s*"
+    r"|\s+RIF\.?\s+BOLLA\s+N\b.*)$",
     re.IGNORECASE | re.DOTALL)
 
 
 def strip_lot_details(text: str) -> str:
     """Produce invoices append origin, class, size and lot ("FRIARIELLI IT I N/C LOTTO 1-1691"),
-    sometimes in brackets; a wine maker writes the lot as "L. 06/2026".
+    sometimes in brackets; a wine maker writes the lot as "L. 06/2026",
+    a gas supplier appends the delivery note ("RIF. BOLLA N. 168429 DEL 16/12/2026").
 
     The lot changes at every delivery, so the article is what comes before it.
     Text without a lot is returned unchanged.
