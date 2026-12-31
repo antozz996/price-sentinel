@@ -127,7 +127,39 @@ test('manager with forged descriptive admin label never sees admin-only navigati
   await expect(page.locator('.profile-info')).not.toContainText('Amministratore')
 })
 
-test('responsive main navigation can be opened at the mobile viewport', async ({ page }, testInfo) => {
+test('Cerca prezzi finds articles outside the catalogue and opens the invoice', async ({ page }, testInfo) => {
+  const purchase = (data: string, prezzo: number, id: number) =>
+    ({ data, prezzo, quantita: 2, sede: 'Sede sintetica', fattura_id: id, numero_documento: `CI-${id}` })
+  await page.route('**/api/v1/price-search?**', async route => {
+    const found = new URL(route.request().url()).searchParams.get('q') === 'tostapane'
+    const articoli = found ? [
+      { articolo: 'Tostapane sintetico 6 pinze', fornitore: 'Fornitore CI', unita: 'PZ', prodotto: null, ultimo: purchase('2026-03-25', 560, 1), prezzo_min: 560, prezzo_max: 560, acquisti: 1, storico: [purchase('2026-03-25', 560, 1)] },
+      { articolo: 'Pinza tostapane', fornitore: 'Fornitore CI', unita: 'N.D.', prodotto: 'PINZA', ultimo: purchase('2026-02-01', 9.5, 2), prezzo_min: 8, prezzo_max: 9.5, acquisti: 2, storico: [purchase('2026-02-01', 9.5, 2), purchase('2026-01-01', 8, 3)] },
+    ] : []
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ articoli, totale: articoli.length, parziale: false }) })
+  })
+  await login(page, 'admin@synthetic.test')
+  if (testInfo.project.name.includes('mobile')) await page.locator('.hamburger-btn').click()
+  await page.locator('.sidebar-nav').getByText('Cerca prezzi', { exact: true }).click()
+  const input = page.getByRole('textbox', { name: 'Cerca un articolo' })
+  await input.fill('toaster')
+  await expect(page.getByText(/Nessun prezzo trovato/)).toBeVisible()
+  await input.fill('tostapane')
+  const results = page.getByTestId('price-result')
+  await expect(results).toHaveCount(2)
+  await expect(results.first()).toContainText('560,00')
+  await expect(results.first()).toContainText('Non a catalogo')
+  await page.getByLabel('Ordina').selectOption('prezzo')
+  await expect(results.first()).toContainText('Pinza tostapane')
+  await results.first().getByRole('button', { name: '2 acquisti' }).click()
+  await expect(results.first()).toContainText('01/01/2026')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('cerca-prezzi.png') })
+  await results.last().getByRole('button', { name: 'Fattura CI-1' }).click()
+  await expect(page.getByPlaceholder(/Cerca per numero documento/)).toHaveValue('CI-1')
+})
+
+test('responsive main navigation can be opened at the mobile viewport',async ({ page }, testInfo) => {
   test.skip(!testInfo.project.name.includes('mobile'), 'Mobile viewport only')
   await login(page, 'admin@synthetic.test')
   const menu = page.locator('.hamburger-btn')

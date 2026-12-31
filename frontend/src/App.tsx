@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, Suspense } from 'react'
 import { lazyPage, PageErrorBoundary, rememberActiveTab, restoreTabAfterUpdate } from './lazyPage'
-import { AlertTriangle, LogOut, LayoutDashboard, Settings, FileUp, FileText, Lock, Mail, Grid, Menu, X, TrendingUp, Percent, Layers, HandCoins, BellRing, ChevronDown, Boxes, ShoppingCart, Bell, ClipboardList, Star, Loader2 } from 'lucide-react'
+import { AlertTriangle, LogOut, LayoutDashboard, Settings, FileUp, FileText, Lock, Mail, Grid, Menu, X, TrendingUp, Percent, Layers, HandCoins, BellRing, ChevronDown, Boxes, ShoppingCart, Bell, ClipboardList, Star, Loader2, Search } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import Dashboard from './components/Dashboard'
 import NotificationCenterModal from './components/NotificationCenterModal'
@@ -9,6 +9,7 @@ import NotificationCenterModal from './components/NotificationCenterModal'
 const ValidationRoom = lazyPage(() => import('./components/ValidationRoom'))
 const PriceListManager = lazyPage(() => import('./components/PriceListManager'))
 const ManualUpload = lazyPage(() => import('./components/ManualUpload'))
+const PriceSearch = lazyPage(() => import('./components/PriceSearch'))
 const FattureList = lazyPage(() => import('./components/FattureList'))
 const SettingsPage = lazyPage(() => import('./components/SettingsPage'))
 const SkuManager = lazyPage(() => import('./components/SkuManager'))
@@ -92,6 +93,7 @@ const NAV_SECTIONS: NavSection[] = [
     id: 'analytics',
     label: 'Prezzi e analisi',
     items: [
+      { id: 'pricesearch', label: 'Cerca prezzi', icon: Search },
       { id: 'crosssupplier', label: 'Listino Smart', icon: Grid },
       // 'listini' (Listini master) is archived: hidden from the menu, page code kept.
       { id: 'accordicommerciali', label: 'Accordi commerciali', icon: Percent, adminOnly: true },
@@ -148,6 +150,7 @@ export function isItemPermitted(item: NavItem, profile: UserProfile | null): boo
       item.id === 'productreviews' ||
       item.id === 'fatture' ||
       item.id === 'crosssupplier' ||
+      item.id === 'pricesearch' ||
       item.id === 'priceanalysis'
     );
   }
@@ -162,7 +165,7 @@ export default function App() {
   });
 
   const [activeTab, setActiveTab] = useState(() => restoreTabAfterUpdate() ?? 'dashboard')
-  // Invoice to show when the Registro fatture is opened from Analisi prezzi.
+  // Invoice to show when the Registro fatture is opened from Analisi prezzi or Cerca prezzi.
   const [invoiceFocus, setInvoiceFocus] = useState<{ id: number; numero: string } | null>(null)
   useEffect(() => {
     if (activeTab !== 'fatture') setInvoiceFocus(null)
@@ -382,7 +385,7 @@ export default function App() {
       const isAdm = profile.ruolo === 'admin';
       const det = profile.ruolo_dettagliato || 'manager_sede';
       if (det.startsWith('responsabile_')) {
-        if (activeTab !== 'sectororders' && activeTab !== 'orderregistry' && activeTab !== 'crosssupplier' && activeTab !== 'fatture' && activeTab !== 'priceanalysis') {
+        if (activeTab !== 'sectororders' && activeTab !== 'orderregistry' && activeTab !== 'crosssupplier' && activeTab !== 'pricesearch' && activeTab !== 'fatture' && activeTab !== 'priceanalysis') {
           setActiveTab('sectororders');
         }
       } else if (!isAdm && (activeTab === 'dashboard' || activeTab === 'settings' || activeTab === 'listini' || activeTab === 'onboarding')) {
@@ -677,6 +680,7 @@ export default function App() {
       case 'upload': return <ManualUpload isAdmin={profile.ruolo === 'admin'} onNavigate={setActiveTab} />;
       case 'unlistedproducts': return <UnlistedProductsResolver onNavigate={setActiveTab} />;
       case 'fatture': return <FattureList key={invoiceFocus?.id ?? 'all'} focus={invoiceFocus} />;
+      case 'pricesearch': return <PriceSearch onOpenInvoice={(id, numero) => { setInvoiceFocus({ id, numero }); setActiveTab('fatture'); }} />;
       case 'validation': return <ValidationRoom />;
       case 'listini': return <PriceListManager />;
       case 'supplierforms': return <SupplierPriceForms />;

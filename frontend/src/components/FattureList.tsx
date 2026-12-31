@@ -273,7 +273,7 @@ export default function FattureList({ focus }: { focus?: { id: number; numero: s
             <Search size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
             <input
               type="text"
-              placeholder="Cerca per numero documento..."
+              placeholder="Cerca per numero documento, fornitore o articolo..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               style={{ ...inputStyle, width: '100%', paddingLeft: '40px', minWidth: 'unset' }}
