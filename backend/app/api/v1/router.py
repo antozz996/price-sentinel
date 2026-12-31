@@ -36,6 +36,7 @@ from app.api.v1 import (
     god_mode,
     supplier_price_forms,
     supplier_price_links,
+    price_search,
 )
 
 api_router = APIRouter(redirect_slashes=False)
@@ -54,6 +55,7 @@ api_router.include_router(listino.router, prefix="/listino", tags=["Listino Mast
 api_router.include_router(supplier_price_forms.router, prefix="/supplier-price-forms", tags=["Moduli listino fornitori"])
 api_router.include_router(supplier_price_links.router, prefix="/supplier-price-links", tags=["Listino aperto fornitori"])
 api_router.include_router(fatture.router, prefix="/fatture", tags=["Fatture (API private)"])
+api_router.include_router(price_search.router, prefix="/price-search", tags=["Cerca prezzi"])
 api_router.include_router(anomalie.router, prefix="/anomalie", tags=["Anomalie Workflow"])
 api_router.include_router(alias.router, prefix="/alias", tags=["Alias Prodotti"])
 api_router.include_router(webhook.router, prefix="/webhook", tags=["Webhook Ingestion"])
