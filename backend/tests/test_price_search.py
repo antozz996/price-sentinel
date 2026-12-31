@@ -38,6 +38,7 @@ class LotDetails(unittest.TestCase):
             "PATATE FR I 45+ LOTTO 244": "PATATE",
             "VINO FIANO DI AVELLINO - D.O.C.G. ANNO 2025 L. 06/2026": "VINO FIANO DI AVELLINO - D.O.C.G. ANNO 2025",
             "VINO FALERNO ANNO 2024 L.07/2026": "VINO FALERNO ANNO 2024",
+            "130 GPL COMBUSTIONE LT RIF. BOLLA N. 168429 DEL 16/12/2026": "130 GPL COMBUSTIONE LT",
             # Not a lot: litres, sizes and plain names stay as written.
             "OLIO DI SEMI L. 5": "OLIO DI SEMI L. 5",
             "BIRRA L. 0,33": "BIRRA L. 0,33",
