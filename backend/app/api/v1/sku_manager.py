@@ -53,13 +53,19 @@ async def get_all_skus(
             WHERE lm.sku_interno IS NOT NULL
               AND lm.sku_interno NOT IN (SELECT sku_interno FROM skus_esclusi)
         )
-        SELECT 
-            sku as sku_interno, 
-            MAX(nome_prodotto) as nome_prodotto,
-            SUM(total_acquisti) as total_acquisti
-        FROM all_skus
-        WHERE sku IS NOT NULL AND LENGTH(TRIM(sku)) > 0
-        GROUP BY sku
+        -- Il nome di catalogo vince sempre: con il solo MAX una descrizione del
+        -- fornitore ("AS BRUT GOLD") copriva "ARMAND DE BRIGNAC" nelle ricerche.
+        SELECT
+            a.sku as sku_interno,
+            COALESCE(MAX(cat.canonical_name), MAX(a.nome_prodotto)) as nome_prodotto,
+            SUM(a.total_acquisti) as total_acquisti
+        FROM all_skus a
+        LEFT JOIN (
+            SELECT sku_interno, MAX(canonical_name) as canonical_name
+            FROM products GROUP BY sku_interno
+        ) cat ON cat.sku_interno = a.sku
+        WHERE a.sku IS NOT NULL AND LENGTH(TRIM(a.sku)) > 0
+        GROUP BY a.sku
         ORDER BY total_acquisti DESC, nome_prodotto ASC
     """
     res = await db.execute(text(sql))
